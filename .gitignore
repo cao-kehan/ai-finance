@@ -1,7 +1,6 @@
 ﻿# 鏁版嵁涓庝骇鐗╋紙浣撶Н澶э紝鍙噸鏂扮敓鎴愶級
 data/raw/
 data/processed/
-reports/*.png
 reports/*.csv
 reports/*.json
 
