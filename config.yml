@@ -1,0 +1,47 @@
+# 项目配置：改这里，不要改代码里的魔法数字
+
+universe:
+  # 用标普 500 的固定子集，减少首次下载时间；后续可扩展
+  tickers_file: "data/universe.txt"
+  benchmark: "SPY"
+
+data:
+  start: "2015-01-01"
+  end: "2026-12-31"
+  frequency: "1d"
+  # 复权方式：yfinance 默认后复权（auto_adjust=True）
+  min_bars: 250        # 有效交易日少于这个数的股票直接剔除
+
+factors:
+  momentum_windows: [21, 63, 126, 252]
+  reversal_windows: [1, 5]
+  volatility_window: 21
+  volume_window: 21
+
+labels:
+  horizon: 5           # 预测未来 5 个交易日
+  n_classes: 3         # 分位分组数（0=低，1=中，2=高）
+
+split:
+  train_end: "2022-12-31"
+  valid_end: "2024-12-31"
+  # test 从 2025-01-01 开始
+
+backtest:
+  rebalance_days: 5    # 每 5 个交易日调仓
+  top_quantile: 0.2    # 多头取预测分数最高的 20%
+  bottom_quantile: 0.2 # 空头取最低的 20%
+  cost_bps: 10         # 单边交易成本（基点）
+  long_only: false     # true 为纯多头
+
+models:
+  seed: 42
+  mlp_hidden: [64, 32]
+  mlp_epochs: 200
+  mlp_lr: 0.001
+  mlp_batch: 256
+
+output:
+  reports_dir: "reports"
+  figures_format: "png"
+  dpi: 150
