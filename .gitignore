@@ -1,11 +1,11 @@
-# 数据与产物（体积大，可重新生成）
+﻿# 鏁版嵁涓庝骇鐗╋紙浣撶Н澶э紝鍙噸鏂扮敓鎴愶級
 data/raw/
 data/processed/
 reports/*.png
 reports/*.csv
 reports/*.json
 
-# 环境
+# 鐜
 .venv/
 .tmp/
 .pip-cache/
@@ -16,9 +16,13 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 
-# 编辑器与系统
+# 缂栬緫鍣ㄤ笌绯荤粺
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# 保留实验结论（体积小、是项目成果）
+!reports/*.json
+!reports/*.md

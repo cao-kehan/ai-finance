@@ -1,0 +1,70 @@
+{
+  "rebalance_sensitivity_h5": [
+    {
+      "horizon": 5,
+      "rebalance": 5,
+      "valid_ann": 0.0557,
+      "valid_sharpe": 0.554,
+      "test_ann": -0.034,
+      "test_sharpe": -0.166
+    },
+    {
+      "horizon": 5,
+      "rebalance": 10,
+      "valid_ann": 0.0715,
+      "valid_sharpe": 0.676,
+      "test_ann": 0.0468,
+      "test_sharpe": 0.371
+    },
+    {
+      "horizon": 5,
+      "rebalance": 20,
+      "valid_ann": 0.0798,
+      "valid_sharpe": 0.732,
+      "test_ann": 0.0571,
+      "test_sharpe": 0.432
+    },
+    {
+      "horizon": 5,
+      "rebalance": 40,
+      "valid_ann": 0.1197,
+      "valid_sharpe": 0.88,
+      "test_ann": 0.1055,
+      "test_sharpe": 0.674
+    },
+    {
+      "horizon": 5,
+      "rebalance": 60,
+      "valid_ann": 0.0952,
+      "valid_sharpe": 0.717,
+      "test_ann": 0.0895,
+      "test_sharpe": 0.589
+    }
+  ],
+  "final_h20_rb40_test": {
+    "linear": {
+      "annual_return": 0.1055,
+      "sharpe": 0.6741,
+      "max_drawdown": -0.1757,
+      "total_return": 0.2168,
+      "volatility": 0.1704,
+      "n_days": 493
+    },
+    "logistic": {
+      "annual_return": 0.109,
+      "sharpe": 1.0358,
+      "max_drawdown": -0.0808,
+      "total_return": 0.2243,
+      "volatility": 0.1052,
+      "n_days": 493
+    },
+    "mlp": {
+      "annual_return": 0.0855,
+      "sharpe": 0.928,
+      "max_drawdown": -0.0942,
+      "total_return": 0.1741,
+      "volatility": 0.0931,
+      "n_days": 493
+    }
+  }
+}
