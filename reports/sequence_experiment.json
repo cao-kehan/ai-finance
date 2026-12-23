@@ -1,0 +1,47 @@
+[
+  {
+    "model": "linear",
+    "ic": 0.039,
+    "ic_hit_rate": 0.5928,
+    "annual_return": 0.1055,
+    "sharpe": 0.674,
+    "max_drawdown": -0.1757,
+    "n_days": 493
+  },
+  {
+    "model": "logistic",
+    "ic": 0.0521,
+    "ic_hit_rate": 0.6118,
+    "annual_return": 0.109,
+    "sharpe": 1.036,
+    "max_drawdown": -0.0808,
+    "n_days": 493
+  },
+  {
+    "model": "mlp",
+    "ic": 0.0171,
+    "ic_hit_rate": 0.5485,
+    "annual_return": 0.0855,
+    "sharpe": 0.928,
+    "max_drawdown": -0.0942,
+    "n_days": 493
+  },
+  {
+    "model": "lstm",
+    "ic": 0.0382,
+    "ic_hit_rate": 0.6101,
+    "annual_return": 0.0592,
+    "sharpe": 0.462,
+    "max_drawdown": -0.228,
+    "n_days": 473
+  },
+  {
+    "model": "gru",
+    "ic": 0.0046,
+    "ic_hit_rate": 0.5044,
+    "annual_return": -0.0134,
+    "sharpe": -0.07,
+    "max_drawdown": -0.1427,
+    "n_days": 473
+  }
+]

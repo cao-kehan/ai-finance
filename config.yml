@@ -45,3 +45,13 @@ output:
   reports_dir: "reports"
   figures_format: "png"
   dpi: 150
+
+  # --- 序列模型（LSTM/GRU）参数 ---
+  seq_len: 20            # 每个样本用过去 20 天的因子序列
+  seq_hidden: 32         # 隐藏维度（小，防过拟合）
+  seq_layers: 1          # 层数
+  seq_dropout: 0.2
+  seq_epochs: 40
+  seq_lr: 0.001
+  seq_batch: 512
+  seq_patience: 6        # 早停耐心
