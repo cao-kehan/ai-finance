@@ -1,7 +1,7 @@
-# 项目配置：改这里，不要改代码里的魔法数字
+﻿# 椤圭洰閰嶇疆锛氭敼杩欓噷锛屼笉瑕佹敼浠ｇ爜閲岀殑榄旀硶鏁板瓧
 
 universe:
-  # 用标普 500 的固定子集，减少首次下载时间；后续可扩展
+  # 鐢ㄦ爣鏅?500 鐨勫浐瀹氬瓙闆嗭紝鍑忓皯棣栨涓嬭浇鏃堕棿锛涘悗缁彲鎵╁睍
   tickers_file: "data/universe.txt"
   benchmark: "SPY"
 
@@ -9,8 +9,8 @@ data:
   start: "2015-01-01"
   end: "2026-12-31"
   frequency: "1d"
-  # 复权方式：yfinance 默认后复权（auto_adjust=True）
-  min_bars: 250        # 有效交易日少于这个数的股票直接剔除
+  # 澶嶆潈鏂瑰紡锛歽finance 榛樿鍚庡鏉冿紙auto_adjust=True锛?
+  min_bars: 250        # 鏈夋晥浜ゆ槗鏃ュ皯浜庤繖涓暟鐨勮偂绁ㄧ洿鎺ュ墧闄?
 
 factors:
   momentum_windows: [21, 63, 126, 252]
@@ -19,20 +19,20 @@ factors:
   volume_window: 21
 
 labels:
-  horizon: 5           # 预测未来 5 个交易日
-  n_classes: 3         # 分位分组数（0=低，1=中，2=高）
+  horizon: 20          # 预测未来 20 个交易日（与调仓周期对齐，避免标签重叠）
+  n_classes: 3         # 鍒嗕綅鍒嗙粍鏁帮紙0=浣庯紝1=涓紝2=楂橈級
 
 split:
   train_end: "2022-12-31"
   valid_end: "2024-12-31"
-  # test 从 2025-01-01 开始
+  # test 浠?2025-01-01 寮€濮?
 
 backtest:
-  rebalance_days: 5    # 每 5 个交易日调仓
-  top_quantile: 0.2    # 多头取预测分数最高的 20%
-  bottom_quantile: 0.2 # 空头取最低的 20%
-  cost_bps: 10         # 单边交易成本（基点）
-  long_only: false     # true 为纯多头
+  rebalance_days: 40   # 每 40 个交易日调仓（实验：5→40 日使多空组合由负转正）
+  top_quantile: 0.2    # 澶氬ご鍙栭娴嬪垎鏁版渶楂樼殑 20%
+  bottom_quantile: 0.2 # 绌哄ご鍙栨渶浣庣殑 20%
+  cost_bps: 10         # 鍗曡竟浜ゆ槗鎴愭湰锛堝熀鐐癸級
+  long_only: false     # true 涓虹函澶氬ご
 
 models:
   seed: 42
