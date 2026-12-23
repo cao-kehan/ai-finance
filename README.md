@@ -1,117 +1,59 @@
-# AI Finance — 多因子选股 + 轻量深度学习信号
+# AI Finance | Can sequence models improve stock rankings?
 
-用**美股日频公开数据**构建多因子选股模型，对比线性基线和小型神经网络，用分层回测评估真实收益、风险和稳定性。
+A Python study of 40 US stocks using adjusted daily prices and volume. I compare linear regression, logistic regression, a small MLP, an LSTM and a GRU on the same trading calendar.
 
-> 核心结论：模型信号真实但微弱（截面 IC 0.017–0.052）。**拉长调仓周期到 40 天**后多空组合转正（年化 +10.90%，Sharpe 1.04，回撤 -8.08%），但绝对收益仍跑不赢等权持有；它的价值在**风险控制**——回撤只有标普 500 的 43%。延伸实验发现 **LSTM/GRU 时序模型没有带来任何增量**，复杂模型在这个数据规模上输给强正则的线性基线。
+**The first trading day matters.** With 40 sessions between trades, shifting the first signal by 0 to 39 sessions gave 40 overlapping schedules. The LSTM beat linear regression on net Sharpe in **7 of 40** schedules and the GRU in **17 of 40**. Both had lower median Sharpe than the linear model. These schedules share prices, so the counts measure sensitivity to timing. They cannot establish statistical significance.
 
-## 结果速览（测试集 2025-01 ~ 2026-12）
+![Sharpe ratios for all starting days](reports/start_dates.png)
 
-| 组合 | 年化收益 | Sharpe | 最大回撤 | 波动率 |
+[Full report in Chinese](reports/backtest_report.md) · [Sequence experiment](docs/sequence-models.md) · [All results and run details](reports/experiment_results.json)
+
+## Reference run
+
+The first signal uses the 2 January 2025 close. Trades fill at the following close. Results cover 493 daily observations through 21 December 2026. A 20-session prediction horizon and 40-session rebalance interval were inherited from the earlier project. They are different parameters.
+
+| Model or portfolio | Annualized return | Sharpe | Max drawdown | Median Sharpe across starts |
 |---|---:|---:|---:|---:|
-| **策略（逻辑回归，40日调仓）** | **+10.90%** | **+1.04** | **-8.08%** | **10.52%** |
-| 基准：等权持有 40 只股票 | +17.85% | +1.06 | -19.69% | 16.78% |
-| 基准：SPY | +13.27% | +0.79 | -18.76% | 17.84% |
+| Linear regression | 9.98% | 0.64 | −20.07% | 0.54 |
+| Logistic regression | 1.84% | 0.19 | −24.24% | 0.70 |
+| MLP | 9.86% | 0.84 | −12.56% | 0.67 |
+| LSTM | −4.50% | −0.32 | −18.55% | −0.16 |
+| GRU | −6.90% | −0.54 | −25.12% | 0.39 |
+| Equal-weight buy and hold | 15.90% | 0.89 | −19.70% | — |
+| SPY buy and hold | 12.68% | 0.76 | −18.77% | — |
 
-模型对比：
+The five ranked portfolios buy eight stocks and short eight with equal initial dollar amounts on each side. Both buy-and-hold benchmarks are fully long. Their market exposures differ. All pay 10 basis points per dollar traded, including initial entry, with no forced sale on the last day. Annualization uses 252 sessions and a zero risk-free rate.
 
-| 模型 | 年化 | Sharpe | 最大回撤 |
-|---|---:|---:|---:|
-| 线性回归 | +10.55% | 0.67 | -17.57% |
-| **逻辑回归** | **+10.90%** | **1.04** | **-8.08%** |
-| 小型 MLP | +8.55% | 0.93 | -9.42% |
+## Why did the original five-day model lose money?
 
-## 项目亮点：一次完整的"假设 → 实验 → 结论"闭环
+The [first version](https://github.com/cao-kehan/ai-finance/commit/9c86b10bf0818ef0212cd8d3f5850ba218fbab51) reported a loss with a five-session target and five-session rebalancing. To test the cost explanation I kept those settings, corrected the event timing, and varied the one-way charge across 0, 1, 2, 5 and 10 basis points. I repeated the test for five rebalance intervals.
 
-第一版用 5 日调仓，三个模型**全部亏损**（年化约 -1.3%）。我没有调参硬凑，而是做了归因实验：
+For linear regression the five-day schedule traded **33.38 times portfolio equity per year** at 10 bp. The modeled cost reduced annualized return by **3.72 percentage points**, and the corrected simulation remained positive. With a 40-day schedule the corresponding drag was **0.88 points**. The first loss did not reproduce. These comparisons isolate the modeled fee within each schedule. Changing the schedule also changes which stocks are held.
 
-1. **发现信号是真的但弱**：截面 IC 0.017–0.052，胜率 55–61%
-2. **定位到成本是杀手**：零成本时年化 +1.89%，10bps 时 -1.29%
-3. **敏感性实验找到最优调仓周期**：验证集与测试集**同时**指向 40 日
-4. **换手率验证**：5 日调仓年换手 1987%，40 日降到 411%
-5. **加基准对照**，诚实报告"跑不赢简单持有"
-6. **做深度学习对照**：LSTM/GRU 与线性基线同条件对比，证明这个规模下复杂模型无增量
+## Audit trail
 
-详见 [回测报告](reports/backtest_report.md)。
+- The logistic classifier now sorts by the probability of the top return tercile. Using binary predictions had tied many stocks. Ticker order resolves residual ties deterministically. A completely flat signal holds cash.
+- Eight price and volume features are clipped at the 1st and 99th cross-sectional percentiles, then standardized each day. The old relative-strength column duplicated standardized 63-day momentum.
+- A signal at close t uses data through t. The return target runs from close t+1 through t+1+h. Each training or validation label must end inside its own period. This removes 21 signal days at each boundary in the reference run.
+- A 20-day sequence ends on the same signal date as the tabular input. Earlier features warm up each split. Inference needs no future returns. All five models must cover the same 19,760 stock-date pairs.
+- Old holdings earn returns through each fill. Shares remain fixed between fills. Turnover uses absolute changes in portfolio weights after price drift, sized against pre-fee equity. Fees come out of cash.
+- Training uses data through 2022 and recurrent early stopping uses 2023–24. The MLP uses an internal holdout within training and reached its 200-epoch cap with a convergence warning. One seed was used. The 2025–26 evaluation period was inspected in earlier versions. Treat all comparisons as exploratory.
+- The fixed universe introduces survivorship bias. The model omits borrow fees, financing, market impact and slippage. Daily rank IC observations overlap. None of these backtests establishes live profitability.
 
-## 快速开始
+## Reproduce
+
+From the repository root, use a Python virtual environment with the packages in `requirements.txt`.
 
 ```bash
-# 1. 建环境（Python 3.14）
-py -3.14 -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
-
-# 2. 下载数据（40 只标普 500 代表股，2015–2026，约 2 分钟）
-.venv\Scripts\python.exe scripts\download_data.py
-
-# 3. 完整流水线：因子 → 模型 → 回测 → 报告
-.venv\Scripts\python.exe scripts\run_pipeline.py
-
-# 4. 诊断分析：单因子 IC、成本敏感性、只做多对比
-.venv\Scripts\python.exe scripts\diagnostics.py
-
-# 5. 测试（含防前视偏差检查）
-.venv\Scripts\python.exe -m pytest tests\ -v
+python -m pip install -r requirements.txt
+python -m pytest -q
+python scripts/run_pipeline.py
 ```
 
+The first run obtains adjusted prices from Yahoo Finance through yfinance. Local Parquet files under `data/raw` and `data/processed` stay out of version control. The configured end date is exclusive. A new download can include vendor revisions. The results JSON records package versions, date ranges, a fingerprint of the stock price and volume panel, and model settings. Reference runs used Python 3.14 on CPU with one OpenBLAS thread and three PyTorch threads.
 
-### 延伸实验：时序深度学习（LSTM / GRU）
+- `python scripts/run_pipeline.py --refresh` downloads prices again.
+- `python scripts/sequence_experiment.py --quick` checks the recurrent path with one epoch per network and leaves the full reports untouched.
+- `python scripts/diagnostics.py` prints factor rank ICs and compares long-only with long-short exposure at different costs without modifying configuration.
 
-把计算机视觉论文里的深度学习经验迁移到金融序列：用过去 20 天的因子窗口训练 LSTM 和 GRU，
-与线性/逻辑回归基线做严格对照（相同数据、切分、标签、回测）。
-
-结果：**没有增量**。LSTM Sharpe 0.46、GRU -0.07，都低于逻辑回归的 1.04，且都在 6–11 轮早停。
-原因分析见 [docs/sequence-models.md](docs/sequence-models.md)：有效样本量不足 + 信噪比过低，
-深度模型主要在学习噪声。
-
-## 项目结构
-
-```
-ai-finance/
-├── config.yml              # 所有可调参数（股票池、时间切分、调仓周期、成本）
-├── data/
-│   ├── universe.txt        # 40 只标普 500 成分股
-│   ├── raw/                # 个股日线缓存（不进 git）
-│   └── processed/          # 清洗后的宽表与训练集
-├── src/ai_finance/
-│   ├── config.py           # 配置加载
-│   ├── data.py             # 下载与清洗
-│   ├── factors.py          # 动量/反转/波动/量能/相对强弱
-│   ├── labels.py           # 未来收益标签、时间切分
-│   ├── models.py           # 线性/逻辑回归基线 + MLP
-│   ├── backtest.py         # 调仓、交易成本、绩效指标
-│   └── report.py           # 图表与 Markdown 报告
-├── scripts/
-│   ├── download_data.py
-│   ├── run_pipeline.py
-│   └── diagnostics.py      # IC 分析、成本敏感性
-├── tests/                  # 6 个测试，含防前视偏差检查
-└── reports/                # 图表、回测报告、实验数据
-```
-
-## 方法要点
-
-- **防前视偏差**：特征只用 t 日及之前数据；标签用 `shift(-h)`；标准化统计量只来自训练集。`tests/test_pipeline.py` 专门检查这一点。
-- **时间切分**：训练 ≤2022，验证 2023–2024，测试 2025–2026。绝不随机打乱。
-- **成本建模**：每次调仓按换手率 × 单边成本扣费，而不是忽略不计。
-- **诚实报告**：负收益照写，并做归因；加基准对比，承认跑不赢。
-
-## 已知局限
-
-- **幸存者偏差**：用当前股票池回看历史，退市股票不在样本里，收益被系统性高估。
-- 未建模滑点、借券费、冲击成本；只考虑固定单边费率。
-- 未做行业/市值中性化，风格暴露不明确。
-- 测试期只有 2 年，统计意义有限；未做多重检验校正。
-- 多空策略需要借券卖空，实际执行有门槛。
-
-## 下一步
-
-- [ ] **扩池到 500 只**，把横截面从 40 只提到 500 只，检验信号是否随分散度提升；这是目前最可能带来突破的方向
-- [ ] **同风险对比**：给多空组合加杠杆到与 SPY 相同波动率（约 1.7×），才是公平比较
-- [ ] **行业中性化**：剥离风格暴露，确认收益不是来自押注某个板块
-- [ ] **walk-forward 滚动验证**：取代一次性时间切分，用滚动窗口重估参数稳定性
-- [ ] **加基本面因子**：估值、盈利质量、成长，需要财报数据（可用 yfinance 的 fundamentals 或公开数据集）
-- [ ] **重新验证深度模型**：只有在扩池 + 加特征之后才有意义，当前 40 只股票时已证明无效
-
-## 免责声明
-
-本项目仅用于学习与研究，不构成任何投资建议。回测收益不代表未来表现，且因幸存者偏差被系统性高估。
+![Equity curves](reports/equity_curves.png)

@@ -1,139 +1,35 @@
-# 项目 A：从计算机视觉到时序模型——深度学习在金融上还有用吗
+# Do recurrent networks improve stock ranking?
 
-> 这是我寒假主线项目的延伸实验。核心问题：**我在 CV 论文里积累的深度学习经验，迁移到金融时间序列上，能带来增量吗？**
+The reference comparison uses a fixed universe of 40 US equities. It asks whether a 20-session sequence of eight price and volume factors improves on today's factor values. Both recurrent models and the linear baseline predict next-close-to-future-close returns with squared error.
 
-## 一、动机：从空间到时间
+## What changes between models
 
-我之前参与的 AGF-UKAN 论文解决的是**空间结构**问题——CNN 在图像上提取纹理、边缘、形状。金融数据没有空间结构，但有**时间结构**：今天的信息和上周的信息权重不同，趋势、反转、波动率聚集都是时序现象。
-
-所以自然的想法是：把 CNN 换成 RNN/LSTM，看深度学习的优势还在不在。
-
-## 二、实验设计
-
-### 2.1 对比组
-
-| 模型 | 类型 | 说明 |
+| Component | Linear regression | LSTM and GRU |
 |---|---|---|
-| 线性回归 | 线性 | 因子等权组合的基线 |
-| 逻辑回归 | 线性 | 分类版本，输出"进入最高分位"的概率 |
-| 小 MLP | 浅层非线性 | 因子的一次非线性组合 |
-| **LSTM** | 时序深度 | 输入 20 天因子序列 |
-| **GRU** | 时序深度 | 同上，参数更少 |
+| Input for date t | Eight features at close t | Eight features per close from t−19 through t |
+| Target | Return from t+1 to t+21 | Same |
+| Scaling | Fit on training rows | Fit on training windows |
+| Fit | Ordinary least squares | One 32-unit recurrent layer, dropout in the prediction head, Adam and validation MSE |
+| Selection | Fixed specification | Best validation weights with patience of five epochs |
 
-### 2.2 严格的公平性保证
+The 2022 training cutoff and 2024 validation cutoff apply to label availability. Windows can use earlier features across a boundary. The last 21 dates without realized targets remain eligible for scoring. Daily rank IC uses the 473 dates with complete forward returns. Portfolio returns use 493 daily observations.
 
-- **完全相同的输入**：都是 9 个价量因子（动量、反转、波动率、量能、相对强弱）
-- **完全相同的切分**：训练 ≤2022，验证 2023–24，测试 2025–26
-- **完全相同的标签**：未来 20 个交易日收益
-- **完全相同的回测**：40 日调仓，10bps 单边成本
-- **序列模型用验证集早停**，测试集从不参与任何选择
+The MLP and the probability of a top-tercile return from logistic regression are additional tabular checks. All models share the same fill rule and fee calculation.
 
-### 2.3 序列模型的实现细节
+## What happened
 
-```
-输入 shape: (batch, 20, 9)    # 20 天 × 9 因子
-      ↓
-单层 LSTM / GRU (hidden=32)
-      ↓
-取最后时间步的隐状态
-      ↓
-Dropout(0.2) → Linear(32→16) → ReLU → Linear(16→1)
-      ↓
-输出: 未来收益预测
-```
+At the original first signal, annualized net Sharpe was **0.64 for linear regression, −0.32 for LSTM and −0.54 for GRU**. The main schedule contained just 13 fills. To check how much that choice mattered, I delayed the first signal by each possible offset in a 40-session cycle and held cash before entry. Every run ends on the same date.
 
-- 隐藏维度只有 32，层数 1——**刻意做小**，因为 8 万样本对深度学习来说不算多
-- 训练时做梯度裁剪（clip=1.0），防止梯度爆炸
-- 早停耐心 6 轮
+| Model | Median Sharpe | Starts beating linear regression on Sharpe |
+|---|---:|---:|
+| Linear regression | 0.54 | — |
+| LSTM | −0.16 | 7 of 40 |
+| GRU | 0.39 | 17 of 40 |
 
-### 2.4 一个必须处理的坑
+![Sensitivity to start date](../reports/start_dates.png)
 
-训练集开头有约 10% 的样本，其窗口内包含 `mom_252`（12 个月动量）的 NaN——因为数据最开始没有 252 天的历史。
+The recurrent networks showed no consistent advantage in this experiment. Several GRU schedules did outperform. The shared dates and single seed limit the inference. The MLP also reached its training cap. A stronger follow-up would fix the settings in advance and evaluate several seeds on later, unseen data with historical index membership.
 
-**如果不处理**：NaN 经过标准化会传播到整个模型，输出全是 NaN。我第一次跑就踩了这个坑，两个模型直接返回 nan。
+## Reproduce
 
-**修复方式**：构造序列时丢弃任何含 NaN 的窗口。
-
-## 三、评价指标
-
-两种视角，缺一不可：
-
-1. **IC（信息系数）**：预测分数与真实收益的截面秩相关。衡量"信号质量"，与成本无关。
-2. **回测指标**：年化收益、Sharpe、最大回撤。衡量"扣成本后能不能赚钱"。
-
-只看 IC 会忽略成本，只看回测会被参数噪音误导。
-
-## 四、运行方式
-
-```bash
-# 完整训练（约 10 分钟）
-python scripts/sequence_experiment.py
-
-# 快速验证（只训 10 轮，用途是确认代码能跑通）
-python scripts/sequence_experiment.py --quick
-```
-
-结果输出到 `reports/sequence_experiment.json`。
-
-## 五、结果
-
-测试集（2025-01 ~ 2026-12，493 个交易日）：
-
-| 模型 | IC | IC>0 占比 | 年化收益 | Sharpe | 最大回撤 |
-|---|---:|---:|---:|---:|---:|
-| **逻辑回归** | **0.0521** | 61.2% | **+10.90%** | **1.04** | **-8.08%** |
-| 小 MLP | 0.0171 | 54.9% | +8.55% | 0.93 | -9.42% |
-| 线性回归 | 0.0390 | 59.3% | +10.55% | 0.67 | -17.57% |
-| LSTM | 0.0382 | 61.0% | +5.92% | 0.46 | -22.80% |
-| GRU | 0.0046 | 50.4% | -1.34% | -0.07 | -14.27% |
-
-**结论：序列模型没有带来增量，两个都跑输了简单基线。**
-
-### 5.1 发生了什么
-
-- **LSTM**：IC 达到 0.0382，信号质量尚可，但回测 Sharpe 只有 0.46，回撤 -22.8%。说明信号方向对，但**幅度和稳定性不行**。
-- **GRU**：IC 只有 0.0046，接近随机。完全失败。
-- 两者都在 **6–11 轮就早停**（配置允许 40 轮），验证损失很快不再下降。
-
-### 5.2 为什么深度时序模型在这里失败
-
-**原因一：样本量和参数量的比例不对**
-
-8 万条训练样本看起来不少，但金融序列的**有效样本量**远小于表面数字——因为相邻窗口高度重叠（同一只股票相隔一天的两个窗口共享 19 天数据）。LSTM 有约 6000 个参数，在这个规模下很容易记住噪声。
-
-**原因二：信号本身太弱**
-
-横截面 IC 只有 0.02–0.05，信噪比极低。深度学习擅长捕捉**高信噪比**的复杂模式（图像里猫和狗的区别很明确），而金融数据里几乎全是噪声。当信号只占方差的 0.5% 时，增加模型容量主要是在拟合噪声。
-
-**原因三：逻辑回归的强正则恰好合适**
-
-逻辑回归只有 10 个参数、带 L2 正则、用 balanced 权重处理不平衡。在弱信号场景下，**强先验 + 少参数**反而是优势。
-
-### 5.3 这在文献里是什么情况
-
-这与学术界发现一致：
-- Gu, Kelly & Xiu (2020) 的 *Empirical Asset Pricing via Machine Learning* 里，神经网络确实优于线性模型，但他们用的是**全市场 3 万只股票、60 年数据、接近 100 个预测变量**
-- 在中小规模数据上，简单模型往往不输甚至胜过复杂模型
-- 结论不是"深度学习没用"，而是"**深度学习的优势需要数据规模支撑**"
-
-### 5.4 什么条件下值得再试
-
-如果要把这个方向做下去，需要先解决数据规模：
-
-1. **扩池到 500 只股票**（样本量 ×12）——但即便如此，有效样本量可能仍不够
-2. **加更多特征**（基本面、行业、宏观，约 50–100 个）
-3. **用更小的模型**（如 8 维隐藏层），把参数量压到和样本匹配
-4. **换评价方式**——也许 IC 有用但无法转化为收益，要考虑更精细的组合构建
-
-这些都不是寒假能做完的，写进"下一步"更合适。
-
-
-## 六、这件事的真正价值
-
-不管结果如何，这个实验都在回答一个对实习生很重要的问题：
-
-**"你会用深度学习，那你能判断它什么时候有用、什么时候没用吗？"**
-
-大多数人只会说"我用了 LSTM"。能说"我在这个数据集上做了 LSTM 和线性模型的对照，发现 X 原因导致它没有增量"——这才是有区分度的回答。
-
-这也是我在主项目里学到的最重要的一课：**负结果和正结果一样有价值，前提是实验设计得干净。**
+Run `python scripts/run_pipeline.py` from the repository root. See the [portfolio report](../reports/backtest_report.md), [training and start-by-start metrics](../reports/sequence_experiment.json) and [input windows](../src/ai_finance/sequence_models.py).

@@ -1,4 +1,4 @@
-﻿"""序列模型测试：确保序列构造无泄漏、NaN 已被正确过滤、接口与基线一致。"""
+"""序列模型测试：确保序列构造无泄漏、NaN 已被正确过滤、接口与基线一致。"""
 
 from __future__ import annotations
 
@@ -43,14 +43,18 @@ def test_sequence_shapes() -> None:
 
 
 def test_no_lookahead_in_window() -> None:
-    """第 i 个样本的窗口必须只用 [i-seq_len, i) 的数据，标签是第 i 行。"""
+    """日期 i 的窗口含当日收盘信息，在 i+1 收盘成交。"""
     df = make_frame(n_days=30, n_tickers=1)
     seq_len = 5
     X, y, meta = build_sequences(df, COLS, seq_len=seq_len)
-    # 第一个样本的窗口应等于第 0..4 行，标签等于第 5 行的 fwd_ret
+    # 第一个样本的窗口应等于第 0..4 行，标签等于第 4 行的 fwd_ret
     g = df.sort_values("date")
     np.testing.assert_allclose(X[0][:, 0], g["mom_21"].to_numpy()[:seq_len])
-    assert np.isclose(y[0], g["fwd_ret"].to_numpy()[seq_len])
+    assert np.isclose(y[0], g["fwd_ret"].to_numpy()[seq_len - 1])
+    assert meta.date.iloc[0] == g.date.iloc[seq_len - 1]
+    g.loc[seq_len:, COLS] = 1000
+    changed, _, _ = build_sequences(g, COLS, seq_len)
+    np.testing.assert_array_equal(changed[0], X[0])
 
 
 def test_nan_windows_dropped() -> None:
@@ -69,7 +73,9 @@ def test_fit_predict_end_to_end() -> None:
     net.epochs = 2
     net.batch = 64
     net.fit(df)
-    pred = net.predict_frame(df)
+    pred = net.predict_frame(df.drop(columns="fwd_ret"))
+    assert pred.date.max() == df.date.max()
+    assert len(pred) == 4 * (80 - 8 + 1)
     assert list(pred.columns) == ["date", "ticker", "score"]
     assert np.isfinite(pred["score"]).all()
     assert len(pred) > 0

@@ -77,7 +77,7 @@ def build_factors(close: pd.DataFrame, volume: pd.DataFrame) -> pd.DataFrame:
             reversal(close),
             volatility(close),
             volume_anomaly(volume),
-            relative_strength(close),
+            # rs_63 equals mom_63 after cross-sectional centering.
         ],
         axis=1,
     )
@@ -93,7 +93,8 @@ def build_factors(close: pd.DataFrame, volume: pd.DataFrame) -> pd.DataFrame:
     long = pd.concat(parts, ignore_index=True)
 
     # 去极值：按 (date, factor) 做 1%/99% winsorize，避免极端值主导标准化
-    long["value"] = long.groupby(["date", "factor_name"])["value"].transform(
-        lambda s: s.clip(s.quantile(0.01), s.quantile(0.99))
+    values = long.groupby(["date", "factor_name"])["value"]
+    long["value"] = long["value"].clip(
+        values.transform("quantile", q=0.01), values.transform("quantile", q=0.99)
     )
     return long.dropna(subset=["value"]).reset_index(drop=True)

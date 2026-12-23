@@ -1,15 +1,4 @@
-"""回测层：把预测分数转成组合收益，并计算绩效指标。
-
-刻意做得"朴素"且诚实：
-- 每 `rebalance_days` 个交易日调仓一次
-- 组合等权持有 top / bottom 分位
-- 扣除单边交易成本 `cost_bps`
-- 不做杠杆、不做卖空借券费（在报告中说明）
-
-避免的坑
-- 标签是未来 h 日收益，所以调仓间隔应与 h 对齐，否则标签会重叠
-- 交易成本忽略不计是最常见的"回测虚高"来源
-"""
+"""Close-to-close portfolio accounting with next-close execution."""
 
 from __future__ import annotations
 
@@ -17,100 +6,99 @@ import numpy as np
 import pandas as pd
 
 from .config import load_config
+from .labels import EXECUTION_LAG
 
 
-def build_positions(scores: pd.DataFrame, close: pd.DataFrame) -> pd.DataFrame:
-    """根据分数构建调仓日的多空持仓。
-
-    Returns
-    -------
-    DataFrame(index=调仓日期, columns=[long, short])，每格是 ticker 列表
-    """
+def build_positions(
+    scores: pd.DataFrame, close: pd.DataFrame, *, long_only: bool | None = None
+) -> pd.DataFrame:
+    """Rank by score, then ticker. A constant signal holds cash."""
     cfg = load_config()["backtest"]
-    q = float(cfg["top_quantile"])
-    long_only = bool(cfg["long_only"])
-
+    if long_only is None:
+        long_only = cfg["long_only"]
+    if scores.duplicated(["date", "ticker"]).any():
+        raise ValueError("Duplicate score for date and ticker")
+    if not scores.ticker.isin(close.columns).all():
+        raise ValueError("Scored ticker missing from prices")
     positions = {}
     for date, group in scores.groupby("date"):
-        s = group.set_index("ticker")["score"].dropna()
-        if len(s) < 10:
-            continue
-        n = max(1, int(len(s) * q))
-        longs = s.nlargest(n).index.tolist()
-        shorts = [] if long_only else s.nsmallest(n).index.tolist()
+        s = group[np.isfinite(group.score)].sort_values(["score", "ticker"], ascending=[False, True])
+        longs, shorts = [], []
+        if s.score.nunique() > 1:
+            n_long = max(1, int(len(s) * cfg["top_quantile"]))
+            n_short = 0 if long_only else max(1, int(len(s) * cfg["bottom_quantile"]))
+            if n_long + n_short > len(s):
+                raise ValueError("Long and short portfolios would overlap")
+            longs = s.ticker.head(n_long).tolist()
+            shorts = s.ticker.tail(n_short).tolist()
         positions[date] = {"long": longs, "short": shorts}
-
     return pd.DataFrame.from_dict(positions, orient="index")
 
 
 def run_backtest(
     scores: pd.DataFrame,
     close: pd.DataFrame,
+    *,
+    rebalance_days: int | None = None,
+    cost_bps: float | None = None,
+    offset: int = 0,
+    long_only: bool | None = None,
 ) -> tuple[pd.Series, pd.DataFrame]:
-    """执行回测。
+    """Mark old shares through each fill. Trade at the next close and charge traded notional.
 
-    Returns
-    -------
-    daily_returns: 组合的日收益序列
-    positions: 调仓记录（含实际使用的调仓日）
+    Returns start one session after the first signal. No forced liquidation on the last day.
+    Order sizes are fractions of pre-fee equity. Fees are paid from cash.
     """
     cfg = load_config()["backtest"]
-    rebalance = int(cfg["rebalance_days"])
-    cost = float(cfg["cost_bps"]) / 10_000.0
-
-    all_pos = build_positions(scores, close)
-    if all_pos.empty:
-        return pd.Series(dtype=float), all_pos
-
-    dates = close.index.sort_values()
-    pos_dates = [d for d in all_pos.index if d in dates]
-    if len(pos_dates) < 2:
-        return pd.Series(dtype=float), all_pos
-
-    # 调仓日按固定间隔抽样
-    rebal_dates = pos_dates[::rebalance]
-    daily = close.pct_change(fill_method=None).fillna(0.0)
-
-    rets: list[float] = []
-    idx: list[pd.Timestamp] = []
-    prev_long: set[str] = set()
-    prev_short: set[str] = set()
-
-    for i, d in enumerate(rebal_dates):
-        end = rebal_dates[i + 1] if i + 1 < len(rebal_dates) else dates[-1]
-        window_dates = dates[(dates > d) & (dates <= end)]
-        if len(window_dates) == 0:
-            continue
-
-        longs = all_pos.loc[d, "long"]
-        shorts = all_pos.loc[d, "short"]
-
-        # 交易成本：调仓时换手部分按单边成本计
-        turnover_long = len(set(longs) - prev_long) + len(prev_long - set(longs))
-        turnover_short = len(set(shorts) - prev_short) + len(prev_short - set(shorts))
-        n_names = max(1, len(longs) + len(shorts))
-        cost_ratio = cost * (turnover_long + turnover_short) / n_names
-
-        period = daily.loc[window_dates, longs + shorts].copy()
-        # 单只股票的日收益里含有"调仓当天"的收益，这里从下一个交易日起算
-        if len(period) > 0:
-            period.iloc[0] = 0.0
-
-        long_ret = period[longs].mean(axis=1) if longs else pd.Series(0.0, index=period.index)
-        if shorts:
-            short_ret = -period[shorts].mean(axis=1)
-        else:
-            short_ret = pd.Series(0.0, index=period.index)
-
-        combo = (long_ret + short_ret) / (2.0 if shorts else 1.0)
-        combo.iloc[0] -= cost_ratio
-
-        rets.extend(combo.tolist())
-        idx.extend(combo.index.tolist())
-        prev_long, prev_short = set(longs), set(shorts)
-
-    series = pd.Series(rets, index=pd.DatetimeIndex(idx)).sort_index()
-    return series, all_pos
+    step = cfg["rebalance_days"] if rebalance_days is None else rebalance_days
+    rate = (cfg["cost_bps"] if cost_bps is None else cost_bps) / 10_000
+    if not 0 <= offset < step or not 0 <= rate < 1:
+        raise ValueError("Invalid rebalance interval or trading cost")
+    if not close.index.is_monotonic_increasing or close.index.has_duplicates or close.columns.has_duplicates:
+        raise ValueError("Expected unique tickers and increasing price dates")
+    if scores.empty:
+        return pd.Series(dtype=float), pd.DataFrame()
+    if not scores.date.isin(close.index).all():
+        raise ValueError("Signal date missing from trading calendar")
+    panel = close.loc[scores.date.min():]
+    if not np.isfinite(panel.to_numpy()).all() or (panel <= 0).any().any():
+        raise ValueError("Missing or invalid close price")
+    dates = panel.index
+    # A fill on the final close could never earn a return.
+    signals = dates[offset : -(EXECUTION_LAG + 1) : step]
+    targets = build_positions(scores[scores.date.isin(signals)], panel, long_only=long_only)
+    if not signals.isin(targets.index).all():
+        raise ValueError("Missing signal on a scheduled date")
+    fills = dict(zip(dates[offset + EXECUTION_LAG : -1 : step], signals, strict=True))
+    weights = np.zeros(len(panel.columns))
+    records = []
+    returns = []
+    changes = panel.pct_change(fill_method=None).iloc[1:].to_numpy()
+    for day, change in zip(dates[1:], changes):
+        growth = 1.0 + weights @ change
+        if growth <= 0:
+            raise ValueError("Portfolio equity exhausted")
+        # Fixed shares between trades. Their weights drift as prices change.
+        weights *= (1.0 + change) / growth
+        if day in fills:
+            signal = fills[day]
+            longs, shorts = targets.loc[signal, ["long", "short"]]
+            target = np.zeros_like(weights)
+            if longs:
+                target[panel.columns.get_indexer(longs)] = (0.5 if shorts else 1.0) / len(longs)
+            if shorts:
+                target[panel.columns.get_indexer(shorts)] = -0.5 / len(shorts)
+            turnover = float(np.abs(target - weights).sum())
+            fee = rate * turnover
+            if fee >= 1:
+                raise ValueError("Fees exhaust portfolio equity")
+            growth *= 1.0 - fee
+            weights = target / (1.0 - fee)
+            records.append(dict(date=day, signal_date=signal, long=longs, short=shorts,
+                                turnover=turnover, cost=fee))
+        returns.append(growth - 1.0)
+    trades = pd.DataFrame(records).set_index("date") if records else pd.DataFrame()
+    return pd.Series(returns, index=dates[1:], dtype=float), trades
 
 
 def performance_stats(returns: pd.Series, periods_per_year: int = 252) -> dict[str, float]:
@@ -124,7 +112,7 @@ def performance_stats(returns: pd.Series, periods_per_year: int = 252) -> dict[s
     ann = float(equity.iloc[-1] ** (periods_per_year / len(returns)) - 1.0)
     vol = float(returns.std() * np.sqrt(periods_per_year))
     sharpe = float(returns.mean() / returns.std() * np.sqrt(periods_per_year)) if returns.std() > 0 else np.nan
-    peak = equity.cummax()
+    peak = equity.cummax().clip(lower=1.0)
     dd = float((equity / peak - 1.0).min())
 
     return {

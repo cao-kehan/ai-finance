@@ -1,57 +1,45 @@
-﻿# 椤圭洰閰嶇疆锛氭敼杩欓噷锛屼笉瑕佹敼浠ｇ爜閲岀殑榄旀硶鏁板瓧
-
 universe:
-  # 鐢ㄦ爣鏅?500 鐨勫浐瀹氬瓙闆嗭紝鍑忓皯棣栨涓嬭浇鏃堕棿锛涘悗缁彲鎵╁睍
   tickers_file: "data/universe.txt"
   benchmark: "SPY"
-
 data:
+  # End is exclusive, matching the price downloader.
   start: "2015-01-01"
-  end: "2026-12-31"
+  end: "2026-12-22"
   frequency: "1d"
-  # 澶嶆潈鏂瑰紡锛歽finance 榛樿鍚庡鏉冿紙auto_adjust=True锛?
-  min_bars: 250        # 鏈夋晥浜ゆ槗鏃ュ皯浜庤繖涓暟鐨勮偂绁ㄧ洿鎺ュ墧闄?
-
+  min_bars: 250
 factors:
   momentum_windows: [21, 63, 126, 252]
   reversal_windows: [1, 5]
   volatility_window: 21
   volume_window: 21
-
 labels:
-  horizon: 20          # 预测未来 20 个交易日（与调仓周期对齐，避免标签重叠）
-  n_classes: 3         # 鍒嗕綅鍒嗙粍鏁帮紙0=浣庯紝1=涓紝2=楂橈級
-
+  # Trading days after the next-close fill.
+  horizon: 20
+  n_classes: 3
 split:
   train_end: "2022-12-31"
   valid_end: "2024-12-31"
-  # test 浠?2025-01-01 寮€濮?
-
 backtest:
-  rebalance_days: 40   # 每 40 个交易日调仓（实验：5→40 日使多空组合由负转正）
-  top_quantile: 0.2    # 澶氬ご鍙栭娴嬪垎鏁版渶楂樼殑 20%
-  bottom_quantile: 0.2 # 绌哄ご鍙栨渶浣庣殑 20%
-  cost_bps: 10         # 鍗曡竟浜ゆ槗鎴愭湰锛堝熀鐐癸級
-  long_only: false     # true 涓虹函澶氬ご
-
+  rebalance_days: 40
+  top_quantile: 0.2
+  bottom_quantile: 0.2
+  cost_bps: 10  # One-way fee on traded notional
+  long_only: false
 models:
   seed: 42
   mlp_hidden: [64, 32]
   mlp_epochs: 200
   mlp_lr: 0.001
   mlp_batch: 256
-
+  seq_len: 20
+  seq_hidden: 32
+  seq_layers: 1
+  seq_dropout: 0.2
+  seq_epochs: 30
+  seq_lr: 0.001
+  seq_batch: 512
+  seq_patience: 5
 output:
   reports_dir: "reports"
   figures_format: "png"
   dpi: 150
-
-  # --- 序列模型（LSTM/GRU）参数 ---
-  seq_len: 20            # 每个样本用过去 20 天的因子序列
-  seq_hidden: 32         # 隐藏维度（小，防过拟合）
-  seq_layers: 1          # 层数
-  seq_dropout: 0.2
-  seq_epochs: 40
-  seq_lr: 0.001
-  seq_batch: 512
-  seq_patience: 6        # 早停耐心

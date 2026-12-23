@@ -4,7 +4,7 @@
 - 基线用 sklearn 的线性模型，本身就能当作"因子加权"的可解释解释器
 - MLP 只在同一批标准化特征上做非线性拟合，用来检验"深度学习是否真的带来增量"
 
-所有模型接口统一为 fit(X, y) / predict(X)，方便回测层复用。
+分类器按正类概率排序，回归器按预测收益排序。
 """
 
 from __future__ import annotations
@@ -42,12 +42,12 @@ def fit_linear_baseline(train: pd.DataFrame) -> tuple[Pipeline, list[str]]:
 def fit_logistic(train: pd.DataFrame) -> tuple[Pipeline, list[str]]:
     """逻辑回归基线：预测"未来收益落在最高分位"的二分类概率。"""
     cols = feature_columns(train)
-    X, clean = _xy(train, cols)
-    y = (clean["label"] == clean["label"].max()).astype(int)
+    X, clean = _xy(train.dropna(subset=["label"]), cols)
+    y = (clean["label"] == int(load_config()["labels"]["n_classes"]) - 1).astype(int)
     model = Pipeline(
         [
             ("scaler", StandardScaler()),
-            ("clf", LogisticRegression(max_iter=2000, C=1.0, class_weight="balanced")),
+            ("clf", LogisticRegression(max_iter=2000, class_weight="balanced")),
         ]
     )
     model.fit(X, y.to_numpy())
@@ -89,8 +89,13 @@ def predict_scores(model: Pipeline, cols: list[str], df: pd.DataFrame) -> pd.Dat
     """生成预测分数并保留原始索引信息，供回测使用。"""
     out = df.dropna(subset=cols).copy()
     if out.empty:
-        return out.assign(score=np.nan)
-    out["score"] = model.predict(out[cols].to_numpy(dtype=np.float64))
+        return out.assign(score=np.nan)[["date", "ticker", "score"]]
+    X = out[cols].to_numpy(dtype=np.float64)
+    if hasattr(model, "predict_proba"):
+        positive = list(model.classes_).index(1)
+        out["score"] = model.predict_proba(X)[:, positive]
+    else:
+        out["score"] = model.predict(X)
     return out[["date", "ticker", "score"]]
 
 

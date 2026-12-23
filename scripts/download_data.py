@@ -27,6 +27,10 @@ def main() -> None:
 
     tidy = download_prices(tickers, force=args.force)
     cleaned = clean_prices(tidy)
+    if set(cleaned["ticker"]) != set(tickers):
+        raise ValueError("Incomplete universe. Existing processed file left unchanged.")
+    download_prices([cfg["universe"]["benchmark"]], start=cfg["split"]["valid_end"],
+                    force=args.force)
 
     out = data_dir("processed") / "prices_tidy.parquet"
     cleaned.to_parquet(out, index=False)

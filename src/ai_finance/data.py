@@ -3,7 +3,7 @@
 设计要点
 - 下载与清洗分离：`download_prices` 只负责取数并缓存原始数据，`clean_prices` 负责质量检查。
 - 结果以 parquet 存储，读取比反复网络请求快得多。
-- 缺数据（停牌、退市）用前向填充 + 最长连续缺失天数控制，而不是静默丢行。
+- 行情缺失时由实验入口检查价格和成交量矩阵是否完整。
 """
 
 from __future__ import annotations
@@ -117,6 +117,7 @@ def download_prices(
         raise RuntimeError("没有任何行情数据，请检查网络或股票池")
 
     tidy = pd.concat(frames, ignore_index=True)
+    tidy = tidy[tidy["date"].between(start, end, inclusive="left")]
     tidy = tidy[[c for c in TIDY_COLUMNS if c in tidy.columns]]
     tidy["date"] = pd.to_datetime(tidy["date"])
     return tidy.sort_values(["ticker", "date"]).reset_index(drop=True)
@@ -127,7 +128,7 @@ def clean_prices(tidy: pd.DataFrame) -> pd.DataFrame:
 
     规则：
     1. 丢弃 close 为空或 <= 0 的行
-    2. 按 ticker 前向填充价格与成交量（停牌日沿用前一交易日）
+    2. 在保留的记录中按 ticker 前向填充缺失的其他字段
     3. 剔除有效交易日少于 `data.min_bars` 的股票
     """
     cfg = load_config()

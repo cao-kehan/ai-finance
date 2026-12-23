@@ -1,21 +1,4 @@
-"""序列模型：把 CV 论文里的深度学习经验迁移到金融时间序列。
-
-设计思路
-- 输入：每只股票过去 `seq_len` 天的因子序列，shape = (batch, seq_len, n_factors)
-- 模型：小 LSTM / GRU，最后一层隐状态过线性层输出未来收益预测
-- 严格和现有基线用同一套数据、同一套时间切分、同一套回测
-
-为什么这么设计
-1. **保持可比**：seq_len 个时间步只用因子，不用原始价格，和线性基线输入一致
-2. **防止泄漏**：序列只包含 t 时刻及以前的数据；标签仍是 t→t+h
-3. **控制容量**：隐藏维度小、层数少，避免在 8 万样本上过拟合
-
-对比实验的意义
-CV 论文里 CNN 处理的是空间结构（图像），这里处理时间结构。两者共享的经验：
-- 输入标准化
-- 早停防过拟合
-- 和简单基线对比，确认深度学习是否真的有增量
-"""
+"""Sequence regression with windows ending at the signal close."""
 
 from __future__ import annotations
 
@@ -40,6 +23,8 @@ def build_sequences(
     df: pd.DataFrame,
     cols: Sequence[str],
     seq_len: int,
+    *,
+    require_target: bool = True,
 ) -> tuple[np.ndarray, np.ndarray, pd.DataFrame]:
     """把长表(df) 转成 (样本数, seq_len, 特征数) 的序列张量。
 
@@ -51,27 +36,23 @@ def build_sequences(
     y: (N,)  未来收益
     meta: DataFrame 保留 date/ticker，供回测使用
     """
+    if seq_len < 1:
+        raise ValueError("seq_len must be positive")
     parts_x, parts_y, meta = [], [], []
     for ticker, g in df.groupby("ticker", sort=False):
         g = g.sort_values("date")
-        vals = g[cols].to_numpy(dtype=np.float32)
-        target = g["fwd_ret"].to_numpy(dtype=np.float32)
+        vals = g[list(cols)].to_numpy(dtype=np.float32)
         dates = g["date"].to_numpy()
-
-        n = len(g)
-        if n <= seq_len:
+        if len(g) < seq_len:
             continue
-        # 滑窗：第 i 个样本用 [i-seq_len, i) 的因子预测第 i 个 fwd_ret
-        idx = np.arange(seq_len, n)
-        # 只保留标签非空的样本
-        valid = np.isfinite(target[idx])
-        idx = idx[valid]
-        if len(idx) == 0:
-            continue
-
-        windows = np.stack([vals[i - seq_len : i] for i in idx])
-        # 丢掉窗口内任何一天因子为 NaN 的样本（长周期因子在数据开头会是 NaN）
+        target = (g["fwd_ret"].to_numpy(dtype=np.float32) if require_target
+                  else np.full(len(g), np.nan, dtype=np.float32))
+        # Features through t are known after the close. No future target is required at inference.
+        windows = np.lib.stride_tricks.sliding_window_view(vals, seq_len, axis=0).swapaxes(1, 2)
+        idx = np.arange(seq_len - 1, len(g))
         keep = np.isfinite(windows).all(axis=(1, 2))
+        if require_target:
+            keep &= np.isfinite(target[idx])
         if not keep.any():
             continue
         windows = windows[keep]
@@ -141,7 +122,6 @@ class SequenceRegressor:
         if fit:
             self.mean_ = X.mean(axis=(0, 1), keepdims=True)
             self.std_ = X.std(axis=(0, 1), keepdims=True) + 1e-8
-        return ((X - self.mean_) / self.std_).astype(np.float32)
         return ((X - self.mean_) / self.std_).astype(np.float32)
 
     def _make_loader(self, X, y, shuffle: bool) -> DataLoader:
@@ -226,7 +206,7 @@ class SequenceRegressor:
         """返回 date/ticker/score，供回测使用。"""
         if self.net is None:
             raise RuntimeError("先调用 fit")
-        X, y, meta = build_sequences(df, self.cols, self.seq_len)
+        X, _, meta = build_sequences(df, self.cols, self.seq_len, require_target=False)
         X = self._standardize(X)
         self.net.eval()
         preds = []

@@ -1,5 +1,5 @@
 numpy
-pandas
+pandas>=2.1
 pyarrow
 scikit-learn
 matplotlib
@@ -7,3 +7,4 @@ scipy
 yfinance
 pyyaml
 torch
+pytest
