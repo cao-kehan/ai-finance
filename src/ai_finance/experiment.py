@@ -8,12 +8,15 @@ from importlib.metadata import version
 import numpy as np
 import pandas as pd
 import torch
+from sklearn.linear_model import Ridge
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 from .config import data_dir, load_config
 from .data import load_universe, pivot_close
 from .labels import build_dataset, split_by_time
 from .models import MODELS, feature_columns, predict_scores
-from .sequence_models import SequenceRegressor
+from .sequence_models import SequenceRegressor, build_sequences
 
 
 def load_panel():
@@ -39,6 +42,41 @@ def with_history(dataset, part, length):
     context = earlier.groupby("ticker").tail(length - 1)
     context = context.assign(fwd_ret=np.nan, label=np.nan, label_end=pd.NaT)
     return pd.concat([context, part], ignore_index=True)
+
+
+def fit_history_control(train, inputs, cols, length, alpha):
+    """Match both Ridge arms on the *same* complete windows, including target dates."""
+    if length < 2 or alpha <= 0:
+        raise ValueError("History control needs a lookback >= 2 and a positive penalty")
+    x, y, train_keys = build_sequences(train, cols, length)
+    test_x, _, keys = build_sequences(inputs, cols, length, require_target=False)
+    if train_keys.date.max() >= keys.date.min():
+        raise ValueError("History control train and prediction dates overlap")
+    scores = {}
+    for name, days in (("ridge_today", 1), ("ridge_history", length)):
+        # Selecting the last day *after* window construction avoids extra early rows
+        # for the short model. Scaling moments come from the training set alone.
+        features = x[:, -days:, :].reshape(len(x), -1).astype(np.float64)
+        forecast = test_x[:, -days:, :].reshape(len(test_x), -1).astype(np.float64)
+        model = make_pipeline(StandardScaler(), Ridge(alpha=alpha, solver="cholesky"))
+        model.fit(features, y.astype(np.float64))
+        scores[name] = keys.assign(score=model.predict(forecast))
+    return scores, dict(
+        train_rows=len(y), test_rows=len(keys), alpha=alpha,
+        lookback=length, today_width=len(cols), history_width=length * len(cols),
+        first_train=str(train_keys.date.min().date()), last_train=str(train_keys.date.max().date()),
+    )
+
+
+def sequence_specs(cfg, quick=False):
+    """Keep the original seed unqualified so reference reports remain comparable."""
+    primary = int(cfg["seed"])
+    seeds = [primary] if quick else [primary, *cfg["seq_extra_seeds"]]
+    if len(set(seeds)) != len(seeds):
+        raise ValueError("Sequence seeds must be distinct")
+    for seed in seeds:
+        for cell in ("lstm", "gru"):
+            yield cell if seed == primary else f"{cell}_s{seed}", cell, seed
 
 
 def fit_models(close, volume, *, quick=False):
@@ -68,15 +106,20 @@ def fit_models(close, volume, *, quick=False):
     length = int(cfg["seq_len"])
     validation = with_history(dataset, valid, length)
     inputs = with_history(dataset, test, length)[["date", "ticker", *cols]]
-    for name in ("lstm", "gru"):
+    history_info = None
+    if not quick:
+        print("Fitting paired Ridge models", flush=True)
+        fitted, history_info = fit_history_control(train, inputs, cols, length, cfg["ridge_alpha"])
+        scores.update(fitted)
+    for name, cell, seed in sequence_specs(cfg, quick):
         print(f"Fitting {name}", flush=True)
-        model = SequenceRegressor(cell=name)
+        model = SequenceRegressor(cell=cell, seed=seed)
         if quick:
             model.epochs = 1
         model.fit(train, valid_df=validation)
         pred = model.predict_frame(inputs)
         scores[name] = pred[pred.date >= test.date.min()]
-        info[name] = model.train_info_
+        info[name] = dict(seed=seed, **model.train_info_)
         print(name, info[name], flush=True)
 
     grid = pd.MultiIndex.from_product(
@@ -98,6 +141,7 @@ def fit_models(close, volume, *, quick=False):
         "last_close": str(close.index.max().date()),
         "features": cols,
         "seed": cfg["seed"],
+        "history_control": history_info,
         "versions": {p: version(p) for p in ("pandas", "numpy", "scikit-learn", "torch", "pyarrow")},
         "train_complete_rows": len(train.dropna(subset=cols + ["fwd_ret"])),
         "linear_weights": weights,

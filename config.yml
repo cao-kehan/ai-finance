@@ -27,6 +27,9 @@ backtest:
   long_only: false
 models:
   seed: 42
+  # The same L2 penalty for both lookbacks. Extra seeds apply to LSTM and GRU only.
+  ridge_alpha: 1.0
+  seq_extra_seeds: [43, 44]
   mlp_hidden: [64, 32]
   mlp_epochs: 200
   mlp_lr: 0.001
